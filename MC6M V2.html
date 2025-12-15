@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CRIPTO 3.0 — Generador + Cifrados</title>
+<style>
+  :root{ --bg:#000; --fg:#0f0; --mut:#071013; --card:#071a13; --accent:#092; }
+  body{ background:var(--bg); color:var(--fg); font-family:Inter,Roboto,monospace; padding:18px; }
+  h1{ margin:0 0 8px 0; color:#7ff; }
+  .row{ display:flex; gap:12px; flex-wrap:wrap; align-items:flex-start; }
+  .panel{ background:var(--mut); padding:12px; border:1px solid #062; border-radius:8px; min-width:260px; }
+  label{ display:block; font-size:13px; margin-top:8px; color:#9f9; }
+  input, select, textarea, button{ margin-top:6px; padding:8px; border-radius:6px; border:1px solid #0a0; background:#001; color:var(--fg); width:100%; box-sizing:border-box; }
+  button.small{ width:auto; padding:6px 10px; margin-right:6px; }
+  #output{ margin-top:12px; background:#000; color:var(--fg); padding:12px; font-family:monospace; white-space:pre-wrap; word-break:break-all; border:1px dashed #073; border-radius:6px; min-height:56px; }
+  .keys{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .keycard{ background:var(--card); padding:8px; border:1px solid #082; border-radius:6px; min-width:160px; }
+  .controls{ margin-top:10px; }
+  .matrix{ margin-top:14px; width:100%; height:160px; background:#000; border-radius:6px; border:1px solid #033; }
+  .smallmut{ font-size:13px; color:#9f9; }
+  .tiny{ font-size:12px; padding:5px; }
+</style>
+</head>
+<body>
+<h1>CRIPTO 3.0 — Web</h1>
+<div class="row">
+  <div class="panel" style="flex:2;">
+    <label>Texto</label>
+    <textarea id="text" rows="4" placeholder="Texto a codificar/decodificar"></textarea>
+
+    <div class="controls">
+      <button id="encodeBtn" class="small">Codificar</button>
+      <button id="decodeBtn" class="small">Decodificar</button>
+      <button id="copyBtn" class="small">Copiar resultado</button>
+    </div>
+
+    <label>Usar llave</label>
+    <select id="keySelect"><option value="">-- seleccionar llave --</option></select>
+
+    <label class="smallmut">Salida</label>
+    <div id="output">—</div>
+
+    <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+      <button id="createKeyBtn" class="small">Crear llave</button>
+      <button id="deleteKeyBtn" class="small">Eliminar llave</button>
+      <button id="listKeysBtn" class="small">Listar llaves</button>
+      <button id="exportKeysBtn" class="small">Exportar llaves</button>
+      <button id="importKeysBtn" class="small">Importar llaves</button>
+      <input id="importFile" type="file" accept="application/json" style="display:none" />
+    </div>
+  </div>
+
+  <div class="panel" style="width:340px;">
+    <label>Generador de contraseñas</label>
+    <input id="chars" value="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%&*" />
+    <label>Límite</label>
+    <input id="limit" type="number" value="32" min="1" />
+    <label>Letras por segundo (animación generación)</label>
+    <input id="lps" type="number" value="40" min="1" />
+    <label><input id="noRepeat" type="checkbox" /> Evitar repetidos consecutivos</label>
+
+    <div style="margin-top:8px;">
+      <button id="start" class="small">Generar</button>
+      <button id="stop" class="small">Detener</button>
+      <button id="copyOut" class="small">Copiar contraseña</button>
+    </div>
+
+    <div class="keys" id="keyCards" style="margin-top:8px;">
+      <div class="keycard"><strong>César</strong><div id="key-caesar">—</div><button id="gen-caesar" class="small tiny">Generar</button></div>
+      <div class="keycard"><strong>Vigenère</strong><div id="key-vigenere">—</div><button id="gen-vigenere" class="small tiny">Generar</button></div>
+      <div class="keycard"><strong>XOR (hex)</strong><div id="key-xor">—</div><button id="gen-xor" class="small tiny">Generar</button></div>
+      <div class="keycard"><strong>Rail</strong><div id="key-rail">—</div><button id="gen-rail" class="small tiny">Generar</button></div>
+    </div>
+  </div>
+</div>
+
+<canvas id="matrix" class="matrix"></canvas>
+
+<script>
+/* -------------------------
+   Utilidades crypto JS
+   ------------------------- */
+
+function cesarEncode(text, shift){
+  if(!Number.isFinite(shift)) shift = parseInt(shift) || 0;
+  return Array.from(text).map(ch=>{
+    if(/[A-Za-z]/.test(ch)){
+      const base = (ch === ch.toUpperCase())? 'A'.charCodeAt(0) : 'a'.charCodeAt(0);
+      return String.fromCharCode((ch.charCodeAt(0)-base + shift)%26 + base);
+    }
+    return ch;
+  }).join('');
+}
+function cesarDecode(text, shift){ return cesarEncode(text, (26 - (shift%26)) % 26); }
+
+function vigenereEncode(text, key){
+  key = (key||"").replace(/[^A-Za-z]/g,'').toLowerCase();
+  if(!key.length) return text;
+  let j=0;
+  return Array.from(text).map(c=>{
+    if(/[A-Za-z]/.test(c)){
+      const shift = key[j % key.length].charCodeAt(0) - 'a'.charCodeAt(0);
+      const base = (c === c.toUpperCase())? 'A'.charCodeAt(0) : 'a'.charCodeAt(0);
+      j++;
+      return String.fromCharCode((c.charCodeAt(0)-base + shift)%26 + base);
+    }
+    return c;
+  }).join('');
+}
+function vigenereDecode(text, key){
+  key = (key||"").replace(/[^A-Za-z]/g,'').toLowerCase();
+  if(!key.length) return text;
+  let j=0;
+  return Array.from(text).map(c=>{
+    if(/[A-Za-z]/.test(c)){
+      const shift = key[j % key.length].charCodeAt(0) - 'a'.charCodeAt(0);
+      const base = (c === c.toUpperCase())? 'A'.charCodeAt(0) : 'a'.charCodeAt(0);
+      j++;
+      return String.fromCharCode((c.charCodeAt(0)-base - shift + 26)%26 + base);
+    }
+    return c;
+  }).join('');
+}
+
+function rot13(text){ return cesarEncode(text, 13); }
+
+/* Rail Fence */
+function railEncode(text, rails){
+  rails = Math.max(2, parseInt(rails)||2);
+  const fence = Array.from({length:rails}, ()=>[]);
+  let row = 0, dir = 1;
+  for(const ch of text){
+    fence[row].push(ch);
+    if(row === 0) dir = 1;
+    else if(row === rails-1) dir = -1;
+    row += dir;
+  }
+  return fence.map(r=>r.join('')).join('');
+}
+function railDecode(text, rails){
+  rails = Math.max(2, parseInt(rails)||2);
+  const len = text.length;
+  const railLengths = new Array(rails).fill(0);
+  let r=0, d=1;
+  for(let i=0;i<len;i++){
+    railLengths[r]++;
+    if(r===0) d=1; else if(r===rails-1) d=-1;
+    r+=d;
+  }
+  const railsArr = [];
+  let idx=0;
+  for(let i=0;i<rails;i++){
+    railsArr[i] = text.slice(idx, idx+railLengths[i]).split('');
+    idx += railLengths[i];
+  }
+  // reconstruct
+  let res = '', railIdx = new Array(rails).fill(0);
+  r=0; d=1;
+  for(let i=0;i<len;i++){
+    res += railsArr[r][railIdx[r]++];
+    if(r===0) d=1; else if(r===rails-1) d=-1;
+    r+=d;
+  }
+  return res;
+}
+
+/* XOR (bytes) -> Base64 */
+function xorEncode(text, key){
+  if(!key) key = "";
+  const encoder = new TextEncoder();
+  const bytes = encoder.encode(text);
+  const kbytes = encoder.encode(key);
+  const out = new Uint8Array(bytes.length);
+  for(let i=0;i<bytes.length;i++){
+    out[i] = bytes[i] ^ kbytes[i % (kbytes.length||1)];
+  }
+  // base64 from bytes
+  let binary = '';
+  for(let i=0;i<out.length;i++) binary += String.fromCharCode(out[i]);
+  return btoa(binary);
+}
+function xorDecode(b64, key){
+  try{
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i);
+    const k = new TextEncoder().encode(key||"");
+    const out = new Uint8Array(bytes.length);
+    for(let i=0;i<bytes.length;i++) out[i] = bytes[i] ^ k[i % (k.length||1)];
+    return new TextDecoder().decode(out);
+  }catch(e){ console.warn('XOR decode failed', e); return b64; }
+}
+
+/* Base64 */
+function b64Encode(text){ return btoa(unescape(encodeURIComponent(text))); }
+function b64Decode(text){ try { return decodeURIComponent(escape(atob(text))); } catch(e){ return text; } }
+
+/* -------------------------
+   Procesador de llaves (encode/decode)
+   ------------------------- */
+function processText(text, config, mode){
+  if(!Array.isArray(config)) return text;
+  const steps = mode === 'decode' ? [...config].reverse() : [...config];
+  let out = text;
+  for(const step of steps){
+    const t = step.tipo.toLowerCase();
+    const param = (step.param === null || step.param === undefined) ? null : step.param;
+    if(t === 'rot13'){
+      out = rot13(out);
+    } else if(t === 'cesar'){
+      out = (mode==='encode')? cesarEncode(out, Number(param)||0) : cesarDecode(out, Number(param)||0);
+    } else if(t === 'vigenere'){
+      out = (mode==='encode')? vigenereEncode(out, param||"") : vigenereDecode(out, param||"");
+    } else if(t === 'rail'){
+      out = (mode==='encode')? railEncode(out, Number(param)||2) : railDecode(out, Number(param)||2);
+    } else if(t === 'xor'){
+      out = (mode==='encode')? xorEncode(out, param||"") : xorDecode(out, param||"");
+    } else if(t === 'b64'){
+      out = (mode==='encode')? b64Encode(out) : b64Decode(out);
+    } else {
+      console.warn('Paso desconocido', step);
+    }
+  }
+  return out;
+}
+
+/* -------------------------
+   Almacenamiento de llaves (localStorage)
+   ------------------------- */
+const STORAGE_KEY = 'cripto_keys_v1';
+function loadKeys(){
+  try{ return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }catch(e){ return {}; }
+}
+function saveKeys(obj){ localStorage.setItem(STORAGE_KEY, JSON.stringify(obj)); refreshKeySelect(); }
+
+/* -------------------------
+   Generadores aleatorios (para "automático")
+   ------------------------- */
+function randInt(min,max){ return Math.floor(Math.random()*(max-min+1))+min; }
+function genVigenereKey(min=6,max=12){
+  const chars = 'abcdefghijklmnopqrstuvwxyz';
+  const len = randInt(min,max);
+  let out='';
+  for(let i=0;i<len;i++) out += chars[Math.floor(Math.random()*chars.length)];
+  return out;
+}
+function genXorHex(bytes=16){
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  let hex='';
+  for(const b of buf) hex += ('0'+b.toString(16)).slice(-2);
+  return hex;
+}
+
+/* Crea llave automática con todos los pasos */
+function createAutomaticKey(name){
+  const cfg = [
+    { tipo: 'cesar', param: randInt(1,25) },
+    { tipo: 'vigenere', param: genVigenereKey(6,12) },
+    { tipo: 'rot13', param: null },
+    { tipo: 'rail', param: randInt(2, Math.min(12, Math.max(2, Math.floor((parseInt(document.getElementById('limit').value)||32)/2)))) },
+    { tipo: 'xor', param: genXorHex(16) },
+    { tipo: 'b64', param: null }
+  ];
+  const keys = loadKeys();
+  keys[name] = cfg;
+  saveKeys(keys);
+  return cfg;
+}
+
+/* -------------------------
+   UI & Events
+   ------------------------- */
+
+const output = document.getElementById('output');
+const textEl = document.getElementById('text');
+const keySelect = document.getElementById('keySelect');
+
+function refreshKeySelect(){
+  const keys = loadKeys();
+  const current = keySelect.value;
+  keySelect.innerHTML = '<option value="">-- seleccionar llave --</option>';
+  for(const k of Object.keys(keys)) {
+    const opt = document.createElement('option'); opt.value = k; opt.textContent = k;
+    keySelect.appendChild(opt);
+  }
+  if(current && keys[current]) keySelect.value = current;
+  refreshKeyCardsDisplay();
+}
+function refreshKeyCardsDisplay(){
+  const keys = loadKeys();
+  document.getElementById('key-caesar').textContent = '—';
+  document.getElementById('key-vigenere').textContent = '—';
+  document.getElementById('key-xor').textContent = '—';
+  document.getElementById('key-rail').textContent = '—';
+  // preview first key if any
+  const first = Object.keys(keys)[0];
+  if(first){
+    const cfg = keys[first];
+    for(const step of cfg){
+      if(step.tipo === 'cesar') document.getElementById('key-caesar').textContent = String(step.param);
+      if(step.tipo === 'vigenere') document.getElementById('key-vigenere').textContent = String(step.param);
+      if(step.tipo === 'xor') document.getElementById('key-xor').textContent = String(step.param);
+      if(step.tipo === 'rail') document.getElementById('key-rail').textContent = String(step.param);
+    }
+  }
+}
+
+document.getElementById('encodeBtn').addEventListener('click', ()=>{
+  const name = keySelect.value;
+  if(!name){ alert('Selecciona una llave'); return; }
+  const keys = loadKeys();
+  const cfg = keys[name];
+  if(!cfg){ alert('Llave no encontrada'); return; }
+  const res = processText(textEl.value || '', cfg, 'encode');
+  output.textContent = res;
+});
+
+document.getElementById('decodeBtn').addEventListener('click', ()=>{
+  const name = keySelect.value;
+  if(!name){ alert('Selecciona una llave'); return; }
+  const keys = loadKeys();
+  const cfg = keys[name];
+  if(!cfg){ alert('Llave no encontrada'); return; }
+  const res = processText(textEl.value || '', cfg, 'decode');
+  output.textContent = res;
+});
+
+document.getElementById('copyBtn').addEventListener('click', ()=>{
+  const txt = output.textContent || '';
+  if(!txt) return alert('Nada que copiar.');
+  navigator.clipboard.writeText(txt).then(()=>alert('Copiado.'), ()=>alert('Error copiando.'));
+});
+
+/* Create key flow:
+   - Prompt nombre
+   - Show quick menu using prompt for options 1..7 and 8 AUTO
+   - If user chooses manual, loop until 7 terminator
+*/
+document.getElementById('createKeyBtn').addEventListener('click', ()=>{
+  const name = prompt('Nombre de la nueva llave (sin espacios)');
+  if(!name) return alert('Nombre inválido.');
+  const keys = loadKeys();
+  if(keys[name]){ if(!confirm('Ya existe una llave con ese nombre. Sobrescribir?')) return; }
+
+  let cfg = [];
+  const opt = prompt(
+`Agregar paso de cifrado:
+1. Cesar
+2. Vigenere
+3. Rot13
+4. Rail Fence
+5. XOR
+6. Base64
+7. Terminar
+8. Automático (usa todas las opciones y guarda la llave)
+Ingresa el número de opción:`
+  );
+  if(!opt) return;
+  if(opt.trim() === '8'){
+    cfg = createAutomaticKey(name);
+    alert('Llave automática creada: ' + name);
+    return;
+  }
+  // manual loop
+  let c = opt.trim();
+  while(c !== '7'){
+    if(c === '1'){
+      const s = prompt('Shift (número entero):');
+      const n = parseInt(s);
+      if(Number.isFinite(n)) cfg.push({ tipo:'cesar', param: n });
+      else alert('Shift inválido.');
+    } else if(c === '2'){
+      const k = prompt('Clave Vigenère (solo letras):');
+      if(k && /^[A-Za-z]+$/.test(k)) cfg.push({ tipo:'vigenere', param: k });
+      else alert('Clave inválida.');
+    } else if(c === '3'){
+      cfg.push({ tipo:'rot13', param: null });
+      alert('Agregado ROT13.');
+    } else if(c === '4'){
+      const r = prompt('Rails (número > 1):');
+      const rn = parseInt(r);
+      if(Number.isFinite(rn) && rn>1) cfg.push({ tipo:'rail', param: rn });
+      else alert('Valor inválido.');
+    } else if(c === '5'){
+      const k2 = prompt('Clave XOR (texto libre):');
+      cfg.push({ tipo:'xor', param: k2 || '' });
+    } else if(c === '6'){
+      cfg.push({ tipo:'b64', param: null });
+    } else {
+      alert('Opción desconocida.');
+    }
+    c = prompt(`Continuar agregando pasos. Ingresa opción (1..7 terminar, 8 auto):`);
+    if(!c) c = '7';
+    if(c.trim() === '8'){ cfg = createAutomaticKey(name); alert('Llave automática creada: ' + name); break; }
+  }
+  if(cfg.length){
+    keys[name] = cfg;
+    saveKeys(keys);
+    alert('Llave guardada: ' + name);
+  } else {
+    if(!keys[name]) alert('No se creó ninguna configuración.');
+  }
+});
+
+/* Delete */
+document.getElementById('deleteKeyBtn').addEventListener('click', ()=>{
+  const name = keySelect.value || prompt('Nombre de la llave a eliminar:');
+  if(!name) return;
+  const keys = loadKeys();
+  if(!keys[name]) return alert('No existe.');
+  if(confirm('Eliminar llave ' + name + '?')){
+    delete keys[name];
+    saveKeys(keys);
+    alert('Eliminada.');
+  }
+});
+
+document.getElementById('listKeysBtn').addEventListener('click', ()=>{
+  const keys = loadKeys();
+  const names = Object.keys(keys);
+  alert(names.length ? names.join('\n') : 'No hay llaves guardadas.');
+});
+
+/* Export & Import Keys */
+document.getElementById('exportKeysBtn').addEventListener('click', ()=>{
+  const keys = loadKeys();
+  const dataStr = JSON.stringify(keys, null, 2);
+  const blob = new Blob([dataStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'cripto_keys.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+});
+
+// Import: merge keys from uploaded JSON
+const importFileInput = document.getElementById('importFile');
+document.getElementById('importKeysBtn').addEventListener('click', ()=> importFileInput.click());
+importFileInput.addEventListener('change', (ev)=>{
+  const f = ev.target.files && ev.target.files[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = function(e){
+    try{
+      const obj = JSON.parse(e.target.result);
+      if(typeof obj !== 'object' || Array.isArray(obj)) throw new Error('Formato inválido');
+      const keys = loadKeys();
+      // merge without overwriting unless user confirms
+      const conflicts = Object.keys(obj).filter(k=> keys[k]);
+      if(conflicts.length){
+        if(!confirm('Se encontraron llaves con el mismo nombre: '+conflicts.join(', ')+". ¿Sobrescribirlas?")){
+          // only add non-conflicting
+          for(const k of Object.keys(obj)) if(!keys[k]) keys[k] = obj[k];
+        } else {
+          // overwrite
+          for(const k of Object.keys(obj)) keys[k] = obj[k];
+        }
+      } else {
+        for(const k of Object.keys(obj)) keys[k] = obj[k];
+      }
+      saveKeys(keys);
+      alert('Importación completada.');
+    }catch(err){
+      alert('Error leyendo archivo: ' + err.message);
+    }
+  };
+  reader.readAsText(f);
+  // clear input
+  importFileInput.value = '';
+});
+
+/* Key generators & generator UI */
+function genCaesar(){ const shift = Math.floor(Math.random()*25)+1; document.getElementById('key-caesar').textContent = shift; return shift; }
+function genVigenere(min=6,max=12){ const chars='abcdefghijklmnopqrstuvwxyz'; const len=Math.floor(Math.random()*(max-min+1))+min; let out=''; for(let i=0;i<len;i++) out+=chars[Math.floor(Math.random()*chars.length)]; document.getElementById('key-vigenere').textContent = out; return out; }
+function genXorHex(bytes=16){ const buf = new Uint8Array(bytes); crypto.getRandomValues(buf); let hex=''; for(const b of buf) hex += ('0'+b.toString(16)).slice(-2); document.getElementById('key-xor').textContent = hex; return hex; }
+function genRail(limit){ const max = Math.max(2, Math.min(12, Math.max(2, Math.floor(limit/2)))); const n = Math.floor(Math.random()*(Math.min(max,12)-2+1))+2; document.getElementById('key-rail').textContent = n; return n; }
+function generateAllKeys(limit){ genCaesar(); genVigenere(); genXorHex(16); genRail(limit||32); }
+
+document.getElementById('gen-caesar').addEventListener('click', ()=>genCaesar());
+document.getElementById('gen-vigenere').addEventListener('click', ()=>genVigenere(6,12));
+document.getElementById('gen-xor').addEventListener('click', ()=>genXorHex(16));
+document.getElementById('gen-rail').addEventListener('click', ()=>genRail(parseInt(document.getElementById('limit').value)||32));
+generateAllKeys(parseInt(document.getElementById('limit').value)||32);
+
+/* Generator animation (password build) */
+let interval = null;
+let buffer = '';
+function randCharFromString(s){ if(!s) return ''; return s[Math.floor(Math.random()*s.length)]; }
+function startGen(){
+  const chars = document.getElementById('chars').value;
+  const limit = parseInt(document.getElementById('limit').value) || 32;
+  const lps = parseInt(document.getElementById('lps').value) || 40;
+  const noRepeat = document.getElementById('noRepeat').checked;
+  if(!chars || !limit || !lps){ alert('Completa los campos.'); return; }
+  generateAllKeys(limit); // actualiza keycards
+  buffer = ''; document.getElementById('output').textContent = '';
+  clearInterval(interval);
+  interval = setInterval(()=>{
+    if(buffer.length >= limit){ stopGen(); return; }
+    let next = randCharFromString(chars);
+    if(noRepeat && buffer.length>0 && next === buffer[buffer.length-1]){
+      let tries=0; while(next === buffer[buffer.length-1] && tries<30){ next = randCharFromString(chars); tries++; }
+    }
+    buffer += next;
+    document.getElementById('output').textContent = buffer;
+  }, 1000 / lps);
+}
+function stopGen(){ clearInterval(interval); interval = null; }
+document.getElementById('start').addEventListener('click', startGen);
+document.getElementById('stop').addEventListener('click', stopGen);
+document.getElementById('copyOut').addEventListener('click', ()=>{ if(!buffer) return alert('Nada que copiar.'); navigator.clipboard.writeText(buffer).then(()=>alert('Contraseña copiada'), ()=>alert('Error copiando')); });
+
+/* copy keycards on click (useful) */
+document.getElementById('keyCards').addEventListener('click', (ev)=>{
+  const btn = ev.target;
+  if(btn.tagName === 'BUTTON'){
+    const card = btn.parentElement;
+    const txt = card.querySelector('div').textContent || '';
+    if(!txt || txt === '—') return alert('Nada que copiar.');
+    navigator.clipboard.writeText(txt).then(()=>alert('Clave copiada.'), ()=>alert('Error copiando.'));
+  }
+});
+
+/* init keys select */
+refreshKeySelect();
+
+/* Matrix animation (nice) */
+const canvas = document.getElementById('matrix');
+const ctx = canvas.getContext('2d');
+function resizeCanvas(){ canvas.width = Math.max(300, window.innerWidth - 60); canvas.height = 160; cols = Math.floor(canvas.width / fontSize); drops = new Array(cols).fill(1); }
+const letters = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@#$%&*'.split('');
+const fontSize = 14;
+let cols = 0;
+let drops = [];
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+function drawMatrix(){
+  ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = '#0f0'; ctx.font = fontSize + 'px monospace';
+  for(let i=0;i<cols;i++){
+    const text = letters[Math.floor(Math.random()*letters.length)];
+    ctx.fillText(text, i*fontSize, drops[i]*fontSize);
+    if(drops[i]*fontSize > canvas.height && Math.random() > 0.975) drops[i] = 0;
+    drops[i]++;
+  }
+}
+setInterval(drawMatrix, 50);
+
+/* quick keyboard shortcuts (Ctrl+E encode, Ctrl+D decode) */
+document.addEventListener('keydown', (e)=>{
+  if(e.ctrlKey && e.key.toLowerCase()==='e'){ document.getElementById('encodeBtn').click(); e.preventDefault(); }
+  if(e.ctrlKey && e.key.toLowerCase()==='d'){ document.getElementById('decodeBtn').click(); e.preventDefault(); }
+});
+
+</script>
+</body>
+</html>
